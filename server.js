@@ -40,8 +40,9 @@ function loadEnvFile() {
 loadEnvFile();
 
 const GEMINI_API_KEY = (process.env.GEMINI_API_KEY || '').trim();
-const DEFAULT_MODEL = (process.env.GEMINI_MODEL || 'gemini-4-hydrogen').trim();
+const DEFAULT_MODEL = (process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite').trim();
 const APP_PASSWORD = (process.env.APP_PASSWORD || '').trim();
+const DEFAULT_FALLBACK_MODELS = 'gemini-3.6-flash,gemini-3.1-flash-lite,gemini-3.8-flash';
 
 // -----------------------------
 // Helpers
@@ -108,28 +109,45 @@ function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-function shouldRetryGeminiError(err) {
-  if (!err) return false;
-  if (err.status === 503) return true;
-  if (err.isTimeout) return true;
-  return false;
+function parseModelList(value) {
+  return String(value || '')
+    .split(',')
+    .map(s => s.trim())
+    .filter(Boolean);
 }
 
-function friendlyGeminiError(err) {
-  if (err && err.status === 503) {
-    const e = new Error('Gemini is busy right now (high demand). Please wait a moment and try again.');
-    e.status = 503;
-    e.friendly = true;
-    return e;
+function buildModelCandidates(requestedModel) {
+  const primary = String(requestedModel || DEFAULT_MODEL || 'gemini-3.5-flash-lite').trim() || 'gemini-3.5-flash-lite';
+  const fallbackEnv = (process.env.GEMINI_FALLBACK_MODELS || '').trim();
+  const fallbackRaw = fallbackEnv ? fallbackEnv : DEFAULT_FALLBACK_MODELS;
+  const candidates = [primary, ...parseModelList(fallbackRaw)];
+  const seen = new Set();
+  const out = [];
+  for (const m of candidates) {
+    const name = String(m || '').trim();
+    if (!name) continue;
+    const key = name.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(name);
   }
-  if (err && err.isTimeout) {
-    const e = new Error('Gemini took too long to respond. Please try again in a moment.');
-    e.status = 504;
-    e.friendly = true;
-    e.isTimeout = true;
-    return e;
-  }
-  return err;
+  return out.length ? out : [primary];
+}
+
+function isFallbackEligibleError(err) {
+  if (!err) return false;
+  if (err.name === 'AbortError') return false;
+  if (err.isTimeout || err.isNetworkError) return true;
+  const status = Number(err.status);
+  return [429, 503, 500, 502, 504, 404].includes(status);
+}
+
+function describeErrorStatus(err) {
+  if (!err) return 'unknown error';
+  if (err.isTimeout) return 'timeout';
+  if (err.isNetworkError) return 'network error';
+  if (err.status) return `HTTP ${err.status}`;
+  return 'unknown error';
 }
 
 function callGeminiOnce({ messages, model, temperature, systemPrompt }) {
@@ -139,7 +157,7 @@ function callGeminiOnce({ messages, model, temperature, systemPrompt }) {
       return;
     }
 
-    const modelName = (model || DEFAULT_MODEL || 'gemini-4-hydrogen').trim();
+    const modelName = (model || DEFAULT_MODEL || 'gemini-3.5-flash-lite').trim();
     const apiPath = `/v1beta/models/${encodeURIComponent(modelName)}:generateContent`;
 
     // Convert OpenAI-style messages to Gemini contents.
@@ -203,14 +221,16 @@ function callGeminiOnce({ messages, model, temperature, systemPrompt }) {
             `Gemini API error (HTTP ${apiRes.statusCode})`;
           const err = new Error(msg);
           err.status = apiRes.statusCode;
-          err.details = parsed;
+          // Do not attach parsed details that may contain sensitive request echoes; keep minimal.
           reject(err);
           return;
         }
 
         const text = extractGeminiText(parsed);
         if (!text) {
-          reject(new Error('Gemini returned an empty response. Try a different model or prompt.'));
+          const err = new Error('Gemini returned an empty response. Try a different model or prompt.');
+          err.status = 502; // treat as bad upstream response; eligible for fallback
+          reject(err);
           return;
         }
         resolve(text);
@@ -223,7 +243,13 @@ function callGeminiOnce({ messages, model, temperature, systemPrompt }) {
         reject(err);
         return;
       }
-      reject(new Error('Could not reach Gemini API: ' + err.message));
+      if (err && err.name === 'AbortError') {
+        reject(err);
+        return;
+      }
+      const netErr = new Error('Could not reach Gemini API: ' + (err && err.message ? err.message : 'network error'));
+      netErr.isNetworkError = true;
+      reject(netErr);
     });
 
     req.setTimeout(60000, () => {
@@ -238,21 +264,49 @@ function callGeminiOnce({ messages, model, temperature, systemPrompt }) {
 }
 
 async function callGemini({ messages, model, temperature, systemPrompt }) {
-  const args = { messages, model, temperature, systemPrompt };
-  try {
-    return await callGeminiOnce(args);
-  } catch (err) {
-    if (shouldRetryGeminiError(err)) {
-      // Retry once after a short delay for high demand / timeout.
-      await sleep(1500);
-      try {
-        return await callGeminiOnce(args);
-      } catch (err2) {
-        throw friendlyGeminiError(err2);
+  const candidates = buildModelCandidates(model);
+  let lastErr = null;
+
+  for (let i = 0; i < candidates.length; i++) {
+    const modelName = candidates[i];
+    try {
+      const text = await callGeminiOnce({ messages, model: modelName, temperature, systemPrompt });
+      if (i > 0) {
+        console.log(`[ravxxAI] Fallback model succeeded: ${modelName}`);
+      }
+      return {
+        text,
+        modelUsed: modelName,
+        fallbackUsed: i > 0
+      };
+    } catch (err) {
+      lastErr = err;
+
+      // Do not fall back on client aborts or non-fallback-eligible errors.
+      if (err && err.name === 'AbortError') {
+        throw err;
+      }
+      if (!isFallbackEligibleError(err)) {
+        throw err;
+      }
+
+      const next = candidates[i + 1];
+      if (next) {
+        console.log(`[ravxxAI] Model ${modelName} failed (${describeErrorStatus(err)}). Switching to backup model: ${next}`);
+        continue;
       }
     }
-    throw err;
   }
+
+  // All models failed with fallback-eligible errors.
+  const primary = candidates[0] || (model || DEFAULT_MODEL || 'gemini-3.5-flash-lite');
+  const statusLabel = describeErrorStatus(lastErr);
+  const err = new Error(`The primary model (${primary}) and backup models were temporarily busy or unavailable. Please try again in a moment. Last error: ${statusLabel}.`);
+  err.status = (lastErr && Number.isInteger(lastErr.status)) ? lastErr.status : 503;
+  err.friendly = true;
+  err.allModelsFailed = true;
+  err.lastStatus = statusLabel;
+  throw err;
 }
 
 function extractGeminiText(data) {
@@ -310,8 +364,13 @@ const server = http.createServer(async (req, res) => {
         return;
       }
 
-      const reply = await callGemini({ messages: safeMessages, model, temperature, systemPrompt });
-      sendJson(res, 200, { reply, model });
+      const result = await callGemini({ messages: safeMessages, model, temperature, systemPrompt });
+      sendJson(res, 200, {
+        reply: result.text,
+        model: result.modelUsed,
+        modelUsed: result.modelUsed,
+        fallbackUsed: !!result.fallbackUsed
+      });
     } catch (err) {
       const status = err && Number.isInteger(err.status) ? err.status : 500;
       const message = err && err.message ? err.message : 'Server error.';

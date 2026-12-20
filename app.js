@@ -784,7 +784,11 @@
     if (!reply) {
       throw { type: 'api', message: 'The server returned an empty reply.' };
     }
-    return reply;
+    return {
+      reply,
+      modelUsed: typeof data.modelUsed === 'string' ? data.modelUsed : (typeof data.model === 'string' ? data.model : ''),
+      fallbackUsed: !!data.fallbackUsed
+    };
   }
 
   // --------------------------------------------------
@@ -839,7 +843,8 @@
     abortController = new AbortController();
 
     try {
-      const replyText = await generateAssistantReply(chat);
+      const result = await generateAssistantReply(chat);
+      const replyText = result && typeof result.reply === 'string' ? result.reply : '';
 
       if (abortController && abortController.signal.aborted) {
         throw { type: 'aborted' };
@@ -858,6 +863,9 @@
       appendMessageToDOM(assistantMsg);
       renderChatList();
       el.chatSubtitle.textContent = chat.messages.length + ' messages · Saved locally';
+      if (result && result.fallbackUsed) {
+        showToast('Primary model was busy. A backup model answered.');
+      }
     } catch (err) {
       removeTypingIndicator();
 
