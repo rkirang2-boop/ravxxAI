@@ -1,0 +1,12 @@
+# Never commit your real API key
+.env
+.env.*
+!.env.example
+
+# Dependencies
+node_modules/
+
+# OS/editor junk
+.DS_Store
+Thumbs.db
+*.log
