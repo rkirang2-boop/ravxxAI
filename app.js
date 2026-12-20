@@ -16,6 +16,7 @@
   // --------------------------------------------------
   const STORAGE_KEY = 'nexus_chat_v1';
   const THEME_KEY = 'ravxxai_theme';
+  const ACCESS_PASSWORD_KEY = 'ravxxai_access_password_session';
   const DEFAULT_SETTINGS = {
     model: 'gemini-3.5-flash-lite',
     temperature: 0.7,
@@ -30,7 +31,7 @@
   let isGenerating = false;
   let abortController = null;
   let toastTimer = null;
-  let serverStatus = { ok: false, hasApiKey: false, checked: false, message: 'Checking local server...' };
+  let serverStatus = { ok: false, hasApiKey: false, checked: false, passwordRequired: false, message: 'Checking local server...' };
 
   // --------------------------------------------------
   // Elements
@@ -67,6 +68,9 @@
     systemPromptInput: document.getElementById('systemPromptInput'),
     clearAllBtn: document.getElementById('clearAllBtn'),
     serverStatusText: document.getElementById('serverStatusText'),
+    accessPasswordField: document.getElementById('accessPasswordField'),
+    accessPasswordInput: document.getElementById('accessPasswordInput'),
+    accessPasswordHint: document.getElementById('accessPasswordHint'),
     // rename modal
     renameModal: document.getElementById('renameModal'),
     closeRenameBtn: document.getElementById('closeRenameBtn'),
@@ -228,6 +232,18 @@
 
   function getSettings() {
     return { ...DEFAULT_SETTINGS, ...(state.settings || {}) };
+  }
+
+  function getAccessPassword() {
+    try { return sessionStorage.getItem(ACCESS_PASSWORD_KEY) || ''; } catch (e) { return ''; }
+  }
+
+  function setAccessPassword(value) {
+    try {
+      const v = String(value || '');
+      if (v) sessionStorage.setItem(ACCESS_PASSWORD_KEY, v);
+      else sessionStorage.removeItem(ACCESS_PASSWORD_KEY);
+    } catch (e) { /* ignore */ }
   }
 
   function isApiConfigured() {
@@ -401,6 +417,7 @@
         ok: true,
         hasApiKey: !!data.hasApiKey,
         checked: true,
+        passwordRequired: !!data.passwordRequired,
         message: data.hasApiKey
           ? 'Local server is running and your Gemini key was found.'
           : 'Local server is running, but GEMINI_API_KEY is missing in .env.'
@@ -414,6 +431,7 @@
         ok: false,
         hasApiKey: false,
         checked: true,
+        passwordRequired: false,
         message: 'Local server is not running. Start it with "node server.js" and open http://localhost:3000.'
       };
     }
@@ -428,11 +446,20 @@
       return;
     }
     if (serverStatus.ok && serverStatus.hasApiKey) {
-      el.serverStatusText.innerHTML = '<strong>Server status:</strong> Connected. Your Gemini key was found in <code>.env</code>.';
+      const pwNote = serverStatus.passwordRequired
+        ? ' Access password is required for this site.'
+        : ' No access password is required.';
+      el.serverStatusText.innerHTML = '<strong>Server status:</strong> Connected. Your Gemini key was found in <code>.env</code>.' + pwNote;
     } else if (serverStatus.ok && !serverStatus.hasApiKey) {
       el.serverStatusText.innerHTML = '<strong>Server status:</strong> Server is running, but <code>GEMINI_API_KEY</code> is missing. Add it to your <code>.env</code> file, then restart the server.';
     } else {
       el.serverStatusText.innerHTML = '<strong>Server status:</strong> Not connected. Start the server with <code>node server.js</code>, then open <code>http://localhost:3000</code>.';
+    }
+
+    // Show/hide access password field based on server setting (or keep visible if user already typed one)
+    if (el.accessPasswordField) {
+      const hasSaved = !!getAccessPassword();
+      el.accessPasswordField.style.display = (serverStatus.passwordRequired || hasSaved) ? '' : 'none';
     }
   }
 
@@ -716,6 +743,10 @@
     };
     if (!Number.isFinite(payload.temperature)) payload.temperature = 0.7;
 
+    // Include access password only when one is set (needed for hosted deployments; harmless locally)
+    const accessPassword = getAccessPassword();
+    if (accessPassword) payload.accessPassword = accessPassword;
+
     abortController = new AbortController();
 
     let response;
@@ -767,6 +798,16 @@
 
     const text = el.messageInput.value.trim();
     if (!text) return;
+
+    // If the server requires an access password, make sure one is entered first.
+    if (serverStatus.passwordRequired && !getAccessPassword()) {
+      showToast('This site needs an access password. Open Settings to enter it.');
+      openSettings();
+      if (el.accessPasswordInput) {
+        setTimeout(() => el.accessPasswordInput.focus(), 120);
+      }
+      return;
+    }
 
     const chat = ensureActiveChat();
 
@@ -887,6 +928,7 @@
     el.tempInput.value = String(s.temperature ?? 0.7);
     el.tempValue.textContent = String(Number(el.tempInput.value).toFixed(1));
     el.systemPromptInput.value = s.systemPrompt || '';
+    if (el.accessPasswordInput) el.accessPasswordInput.value = getAccessPassword();
     renderServerStatus();
     refreshServerStatus();
     el.settingsModal.classList.add('visible');
@@ -914,6 +956,9 @@
       systemPrompt
     };
     saveState();
+    if (el.accessPasswordInput) {
+      setAccessPassword(el.accessPasswordInput.value.trim());
+    }
     updateSettingsStatus();
     closeSettings();
     const chat = getActiveChat();

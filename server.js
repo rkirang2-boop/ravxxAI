@@ -11,6 +11,7 @@ const path = require('path');
 const https = require('https');
 
 const PORT = process.env.PORT || 3000;
+const HOST = '0.0.0.0';
 const ROOT = __dirname;
 
 // -----------------------------
@@ -40,6 +41,7 @@ loadEnvFile();
 
 const GEMINI_API_KEY = (process.env.GEMINI_API_KEY || '').trim();
 const DEFAULT_MODEL = (process.env.GEMINI_MODEL || 'gemini-4-hydrogen').trim();
+const APP_PASSWORD = (process.env.APP_PASSWORD || '').trim();
 
 // -----------------------------
 // Helpers
@@ -283,6 +285,15 @@ const server = http.createServer(async (req, res) => {
         return;
       }
 
+      // Optional access-code check (enabled only when APP_PASSWORD is set on the server)
+      if (APP_PASSWORD) {
+        const provided = typeof payload.accessPassword === 'string' ? payload.accessPassword : '';
+        if (provided !== APP_PASSWORD) {
+          sendJson(res, 401, { error: 'Access password required. Please enter the correct password to continue.', passwordRequired: true });
+          return;
+        }
+      }
+
       const messages = Array.isArray(payload.messages) ? payload.messages : [];
       const model = typeof payload.model === 'string' && payload.model.trim() ? payload.model.trim() : DEFAULT_MODEL;
       const temperature = typeof payload.temperature === 'number' ? payload.temperature : 0.7;
@@ -318,7 +329,8 @@ const server = http.createServer(async (req, res) => {
     sendJson(res, 200, {
       ok: true,
       hasApiKey: Boolean(GEMINI_API_KEY),
-      defaultModel: DEFAULT_MODEL
+      defaultModel: DEFAULT_MODEL,
+      passwordRequired: Boolean(APP_PASSWORD)
     });
     return;
   }
@@ -366,16 +378,22 @@ const server = http.createServer(async (req, res) => {
   });
 });
 
-server.listen(PORT, () => {
+server.listen(PORT, HOST, () => {
   console.log('');
   console.log('ravxxAI is running!');
   console.log(`Open this in your browser: http://localhost:${PORT}`);
+  console.log(`Listening on ${HOST}:${PORT}`);
   console.log('');
   if (!GEMINI_API_KEY) {
     console.log('WARNING: GEMINI_API_KEY is missing.');
     console.log('Create a .env file (copy .env.example) and add your key.');
   } else {
     console.log('Gemini API key: found (.env)');
+  }
+  if (APP_PASSWORD) {
+    console.log('Access password: enabled (APP_PASSWORD is set)');
+  } else {
+    console.log('Access password: not required (APP_PASSWORD is not set)');
   }
   console.log(`Default model: ${DEFAULT_MODEL}`);
   console.log('');
