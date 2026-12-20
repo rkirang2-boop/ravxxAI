@@ -805,7 +805,12 @@
 
     if (!response.ok) {
       const msg = (data && (data.error || data.message)) || `Server error (HTTP ${response.status}).`;
-      throw { type: 'api', message: String(msg), status: response.status };
+      throw {
+        type: 'api',
+        message: String(msg),
+        status: response.status,
+        passwordRequired: !!(data && data.passwordRequired)
+      };
     }
 
     const reply = data && typeof data.reply === 'string' ? data.reply.trim() : '';
@@ -828,7 +833,8 @@
       return;
     }
 
-    const text = el.messageInput.value.trim();
+    const originalInput = el.messageInput.value;
+    const text = originalInput.trim();
     if (!text) return;
 
     // If the server requires an access password, make sure one is entered first.
@@ -842,6 +848,7 @@
     }
 
     const chat = ensureActiveChat();
+    const previousTitle = chat.title;
 
     const userMsg = {
       id: uid(),
@@ -910,6 +917,32 @@
         appendMessageToDOM(interruptedMsg);
         renderChatList();
         showToast('Response stopped');
+      } else if (err && (err.status === 401 || err.passwordRequired)) {
+        // Access password errors are transient: never save them in the chat thread.
+        const failedIndex = chat.messages.findIndex(m => m && m.id === userMsg.id);
+        if (failedIndex !== -1) chat.messages.splice(failedIndex, 1);
+        if (previousTitle !== undefined) chat.title = previousTitle;
+        saveState();
+        renderChatList();
+        renderActiveChat();
+
+        // Restore the message so the user can retry after entering the password.
+        el.messageInput.value = originalInput;
+        autoResizeTextarea();
+        syncSendButton();
+
+        serverStatus.passwordRequired = true;
+        renderServerStatus();
+        showToast((err && err.message) ? err.message : 'Access password required. Please enter the correct password to continue.');
+
+        openSettings();
+        if (el.accessPasswordField) el.accessPasswordField.style.display = '';
+        if (el.accessPasswordInput) {
+          setTimeout(() => {
+            el.accessPasswordInput.focus();
+            el.accessPasswordInput.select();
+          }, 120);
+        }
       } else {
         const message = (err && err.message) ? err.message : 'Something went wrong while getting a response.';
         chat.messages.push({
