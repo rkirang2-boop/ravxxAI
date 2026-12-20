@@ -1,0 +1,219 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ravxxAI — AI Assistant</title>
+  <meta name="description" content="A ChatGPT-style AI chatbot interface with chat history and API integration.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="app" id="app">
+    <!-- Mobile sidebar overlay -->
+    <div class="sidebar-overlay" id="sidebarOverlay" aria-hidden="true"></div>
+
+    <!-- Sidebar -->
+    <aside class="sidebar" id="sidebar" aria-label="Chat history">
+      <div class="sidebar-top">
+        <div class="brand">
+          <div class="brand-mark" aria-hidden="true">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+              <path d="M12 2L13.8 8.2L20 10L13.8 11.8L12 18L10.2 11.8L4 10L10.2 8.2L12 2Z" fill="currentColor"/>
+              <path d="M19 15L19.9 18.1L23 19L19.9 19.9L19 23L18.1 19.9L15 19L18.1 18.1L19 15Z" fill="currentColor" opacity="0.7"/>
+              <path d="M5 16L5.6 18.4L8 19L5.6 19.6L5 22L4.4 19.6L2 19L4.4 18.4L5 16Z" fill="currentColor" opacity="0.5"/>
+            </svg>
+          </div>
+          <span class="brand-name">ravxxAI</span>
+        </div>
+        <button class="icon-btn sidebar-close-mobile" id="sidebarCloseMobile" aria-label="Close sidebar" title="Close sidebar">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+        </button>
+      </div>
+
+      <button class="new-chat-btn" id="newChatBtn">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
+        <span>New chat</span>
+      </button>
+
+      <div class="sidebar-section-label">
+        <span>Chat history</span>
+        <span class="chat-count" id="chatCount">0</span>
+      </div>
+
+      <div class="chat-list" id="chatList" aria-label="Conversations" role="list">
+        <!-- Chat history items rendered here -->
+      </div>
+
+      <div class="sidebar-footer">
+        <button class="sidebar-footer-btn" id="openSettingsBtn">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1.08-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.6 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.6a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>
+          <span>Settings</span>
+          <span class="settings-status" id="settingsStatus" title="API not configured">Demo</span>
+        </button>
+        <div class="sidebar-footnote">
+          <span class="footnote-dot"></span>
+          <span>Stored locally in your browser</span>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main chat area -->
+    <main class="main">
+      <header class="main-header">
+        <div class="main-header-left">
+          <button class="icon-btn mobile-menu-btn" id="mobileMenuBtn" aria-label="Open chat history" title="Open chat history">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="3" y1="12" x2="21" y2="12"></line><line x1="3" y1="6" x2="21" y2="6"></line><line x1="3" y1="18" x2="21" y2="18"></line></svg>
+          </button>
+          <div class="chat-title-wrap">
+            <p class="chat-title" id="chatTitle">New chat</p>
+            <p class="chat-subtitle" id="chatSubtitle">Ask anything to get started</p>
+          </div>
+        </div>
+        <div class="main-header-right">
+          <button class="header-btn" id="renameChatBtn" title="Rename this chat" aria-label="Rename chat">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"></path><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4 12.5-12.5z"></path></svg>
+            <span class="header-btn-label">Rename</span>
+          </button>
+          <button class="header-btn header-btn-danger" id="deleteChatBtn" title="Delete this chat" aria-label="Delete chat">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path><path d="M10 11v6"></path><path d="M14 11v6"></path><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"></path></svg>
+            <span class="header-btn-label">Delete</span>
+          </button>
+        </div>
+      </header>
+
+      <div class="messages" id="messages" aria-live="polite" aria-label="Conversation">
+        <!-- Welcome / messages rendered here -->
+      </div>
+
+      <div class="composer-wrap">
+        <div class="composer-suggestions" id="suggestions">
+          <button class="suggestion-chip" data-prompt="Explain quantum computing in simple terms">
+            <span class="chip-icon" aria-hidden="true">✦</span>
+            <span>Explain quantum computing simply</span>
+          </button>
+          <button class="suggestion-chip" data-prompt="Write a Python function that checks if a string is a palindrome, with comments.">
+            <span class="chip-icon" aria-hidden="true">&lt;/&gt;</span>
+            <span>Write a palindrome function</span>
+          </button>
+          <button class="suggestion-chip" data-prompt="Give me 5 practical tips for staying focused while working from home.">
+            <span class="chip-icon" aria-hidden="true">☀</span>
+            <span>Tips for staying focused</span>
+          </button>
+          <button class="suggestion-chip" data-prompt="Draft a friendly professional email asking for a project status update.">
+            <span class="chip-icon" aria-hidden="true">✉</span>
+            <span>Draft a status update email</span>
+          </button>
+        </div>
+
+        <form class="composer" id="composerForm" autocomplete="off">
+          <div class="composer-input-shell">
+            <textarea
+              id="messageInput"
+              class="composer-input"
+              rows="1"
+              placeholder="Message ravxxAI..."
+              aria-label="Message"
+              required
+            ></textarea>
+            <div class="composer-actions">
+              <span class="composer-hint" id="composerHint">Enter to send, Shift+Enter for a new line</span>
+              <button type="submit" class="send-btn" id="sendBtn" aria-label="Send message" title="Send message">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+                  <path d="M7 11L12 6L17 11" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                  <path d="M12 18V7" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+              </button>
+            </div>
+          </div>
+        </form>
+        <p class="composer-disclaimer">ravxxAI can make mistakes. Check important information. Your chats are saved only in this browser.</p>
+      </div>
+    </main>
+  </div>
+
+  <!-- Settings Modal -->
+  <div class="modal-overlay" id="settingsModal" aria-hidden="true">
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+      <div class="modal-header">
+        <div>
+          <p class="modal-eyebrow">Configuration</p>
+          <h2 class="modal-title" id="settingsTitle">Settings</h2>
+          <p class="modal-subtitle">This app uses a local server to talk to Gemini. Your API key stays in a <code>.env</code> file on your computer (not in the browser).</p>
+        </div>
+        <button class="icon-btn" id="closeSettingsBtn" aria-label="Close settings">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+        </button>
+      </div>
+      <div class="modal-body">
+        <div class="settings-note" id="serverStatusNote" style="margin-top:0; margin-bottom:20px;">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex-shrink:0; margin-top:2px;"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg>
+          <p id="serverStatusText"><strong>Server status:</strong> Checking local server...</p>
+        </div>
+
+        <div class="field">
+          <label class="field-label" for="modelInput">Gemini model</label>
+          <input class="field-input" id="modelInput" type="text" placeholder="gemini-4-hydrogen" spellcheck="false">
+          <p class="field-hint">The default is <code>gemini-4-hydrogen</code>. You can change this if you want to use another Gemini model.</p>
+        </div>
+
+        <div class="field">
+          <label class="field-label" for="tempInput">Temperature <span class="field-label-muted" id="tempValue">0.7</span></label>
+          <input class="field-range" id="tempInput" type="range" min="0" max="2" step="0.1" value="0.7">
+          <p class="field-hint">Lower = more focused. Higher = more creative.</p>
+        </div>
+
+        <div class="field">
+          <label class="field-label" for="systemPromptInput">System prompt <span class="field-label-muted">(optional)</span></label>
+          <textarea class="field-input field-textarea" id="systemPromptInput" rows="3" placeholder="You are a helpful assistant."></textarea>
+        </div>
+
+        <div class="settings-note">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex-shrink:0; margin-top:2px;"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>
+          <p><strong>API key safety:</strong> Your Gemini key is <strong>not</strong> stored in the browser. It stays in a local <code>.env</code> file on your computer and is used by the local server (<code>server.js</code>). Do not upload your <code>.env</code> file to GitHub.</p>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-ghost" id="clearAllBtn" type="button">Clear all chats</button>
+        <div class="modal-footer-right">
+          <button class="btn btn-secondary" id="cancelSettingsBtn" type="button">Cancel</button>
+          <button class="btn btn-primary" id="saveSettingsBtn" type="button">Save settings</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Rename Modal -->
+  <div class="modal-overlay" id="renameModal" aria-hidden="true">
+    <div class="modal modal-small" role="dialog" aria-modal="true" aria-labelledby="renameTitle">
+      <div class="modal-header">
+        <div>
+          <h2 class="modal-title" id="renameTitle">Rename chat</h2>
+          <p class="modal-subtitle">Give this conversation a clear name.</p>
+        </div>
+        <button class="icon-btn" id="closeRenameBtn" aria-label="Close">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+        </button>
+      </div>
+      <div class="modal-body">
+        <div class="field">
+          <label class="field-label" for="renameInput">Chat name</label>
+          <input class="field-input" id="renameInput" type="text" maxlength="80" placeholder="My chat">
+        </div>
+      </div>
+      <div class="modal-footer modal-footer-end">
+        <button class="btn btn-secondary" id="cancelRenameBtn" type="button">Cancel</button>
+        <button class="btn btn-primary" id="saveRenameBtn" type="button">Save</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite" aria-atomic="true"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>
+
+

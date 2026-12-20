@@ -1,0 +1,325 @@
+﻿/**
+ * Tiny local server for ravxxAI.
+ * - Serves the static frontend files
+ * - Provides POST /api/chat which calls Gemini using the key from .env
+ *
+ * No external dependencies required.
+ */
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const https = require('https');
+
+const PORT = process.env.PORT || 3000;
+const ROOT = __dirname;
+
+// -----------------------------
+// Load .env (simple parser)
+// -----------------------------
+function loadEnvFile() {
+  const envPath = path.join(ROOT, '.env');
+  if (!fs.existsSync(envPath)) return;
+  const content = fs.readFileSync(envPath, 'utf8');
+  for (const rawLine of content.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith('#')) continue;
+    const eq = line.indexOf('=');
+    if (eq === -1) continue;
+    const key = line.slice(0, eq).trim();
+    let value = line.slice(eq + 1).trim();
+    // Remove optional surrounding quotes
+    if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) {
+      value = value.slice(1, -1);
+    }
+    if (!(key in process.env)) {
+      process.env[key] = value;
+    }
+  }
+}
+loadEnvFile();
+
+const GEMINI_API_KEY = (process.env.GEMINI_API_KEY || '').trim();
+const DEFAULT_MODEL = (process.env.GEMINI_MODEL || 'gemini-4-hydrogen').trim();
+
+// -----------------------------
+// Helpers
+// -----------------------------
+function sendJson(res, status, data) {
+  const body = JSON.stringify(data);
+  res.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Content-Length': Buffer.byteLength(body),
+    'Cache-Control': 'no-store'
+  });
+  res.end(body);
+}
+
+function readBody(req, limitBytes = 1024 * 1024) {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    const chunks = [];
+    req.on('data', (chunk) => {
+      size += chunk.length;
+      if (size > limitBytes) {
+        reject(new Error('Request body too large'));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+    req.on('error', reject);
+  });
+}
+
+function contentTypeFor(filePath) {
+  const ext = path.extname(filePath).toLowerCase();
+  const map = {
+    '.html': 'text/html; charset=utf-8',
+    '.css': 'text/css; charset=utf-8',
+    '.js': 'application/javascript; charset=utf-8',
+    '.json': 'application/json; charset=utf-8',
+    '.svg': 'image/svg+xml',
+    '.png': 'image/png',
+    '.jpg': 'image/jpeg',
+    '.jpeg': 'image/jpeg',
+    '.ico': 'image/x-icon',
+    '.txt': 'text/plain; charset=utf-8'
+  };
+  return map[ext] || 'application/octet-stream';
+}
+
+function safeFilePath(urlPath) {
+  const clean = decodeURIComponent((urlPath || '/').split('?')[0].split('#')[0]);
+  let rel = clean === '/' ? '/index.html' : clean;
+  // prevent path traversal
+  const normalized = path.normalize(rel).replace(/^([.][.][/\\])+/, '');
+  const full = path.join(ROOT, normalized);
+  if (!full.startsWith(ROOT)) return null;
+  return full;
+}
+
+// -----------------------------
+// Gemini API call
+// -----------------------------
+function callGemini({ messages, model, temperature, systemPrompt }) {
+  return new Promise((resolve, reject) => {
+    if (!GEMINI_API_KEY) {
+      reject(new Error('Missing GEMINI_API_KEY. Add it to your .env file (see .env.example).'));
+      return;
+    }
+
+    const modelName = (model || DEFAULT_MODEL || 'gemini-4-hydrogen').trim();
+    const apiPath = `/v1beta/models/${encodeURIComponent(modelName)}:generateContent`;
+
+    // Convert OpenAI-style messages to Gemini contents.
+    // Gemini roles: "user" and "model".
+    const contents = [];
+    for (const msg of (messages || [])) {
+      if (!msg || typeof msg.content !== 'string') continue;
+      const role = msg.role === 'assistant' ? 'model' : (msg.role === 'user' ? 'user' : null);
+      if (!role) continue; // skip system messages here; handled separately
+      const text = msg.content.trim();
+      if (!text) continue;
+      contents.push({
+        role,
+        parts: [{ text: msg.content }]
+      });
+    }
+
+    if (contents.length === 0) {
+      reject(new Error('No messages to send.'));
+      return;
+    }
+
+    const payload = {
+      contents,
+      generationConfig: {
+        temperature: typeof temperature === 'number' ? temperature : 0.7
+      }
+    };
+
+    const sys = (systemPrompt || '').trim();
+    if (sys) {
+      payload.systemInstruction = {
+        parts: [{ text: sys }]
+      };
+    }
+
+    const body = JSON.stringify(payload);
+
+    const options = {
+      hostname: 'generativelanguage.googleapis.com',
+      path: apiPath,
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Content-Length': Buffer.byteLength(body),
+        'x-goog-api-key': GEMINI_API_KEY
+      }
+    };
+
+    const req = https.request(options, (apiRes) => {
+      let data = '';
+      apiRes.on('data', (chunk) => { data += chunk; });
+      apiRes.on('end', () => {
+        let parsed = null;
+        try { parsed = JSON.parse(data); } catch (e) { /* ignore */ }
+
+        if (apiRes.statusCode < 200 || apiRes.statusCode >= 300) {
+          const msg =
+            (parsed && parsed.error && parsed.error.message) ||
+            (typeof data === 'string' && data.slice(0, 300)) ||
+            `Gemini API error (HTTP ${apiRes.statusCode})`;
+          const err = new Error(msg);
+          err.status = apiRes.statusCode;
+          err.details = parsed;
+          reject(err);
+          return;
+        }
+
+        const text = extractGeminiText(parsed);
+        if (!text) {
+          reject(new Error('Gemini returned an empty response. Try a different model or prompt.'));
+          return;
+        }
+        resolve(text);
+      });
+    });
+
+    req.on('error', (err) => {
+      reject(new Error('Could not reach Gemini API: ' + err.message));
+    });
+
+    req.setTimeout(60000, () => {
+      req.destroy(new Error('Gemini API request timed out.'));
+    });
+
+    req.write(body);
+    req.end();
+  });
+}
+
+function extractGeminiText(data) {
+  if (!data || !Array.isArray(data.candidates)) return '';
+  for (const candidate of data.candidates) {
+    const parts = candidate && candidate.content && Array.isArray(candidate.content.parts)
+      ? candidate.content.parts
+      : [];
+    const texts = parts
+      .map(p => (p && typeof p.text === 'string') ? p.text : '')
+      .filter(Boolean);
+    if (texts.length) return texts.join('\n');
+  }
+  return '';
+}
+
+// -----------------------------
+// HTTP server
+// -----------------------------
+const server = http.createServer(async (req, res) => {
+  const urlPath = (req.url || '/').split('?')[0];
+
+  // API: chat
+  if (req.method === 'POST' && urlPath === '/api/chat') {
+    try {
+      const raw = await readBody(req);
+      let payload = {};
+      try { payload = JSON.parse(raw || '{}'); } catch (e) {
+        sendJson(res, 400, { error: 'Invalid JSON body.' });
+        return;
+      }
+
+      const messages = Array.isArray(payload.messages) ? payload.messages : [];
+      const model = typeof payload.model === 'string' && payload.model.trim() ? payload.model.trim() : DEFAULT_MODEL;
+      const temperature = typeof payload.temperature === 'number' ? payload.temperature : 0.7;
+      const systemPrompt = typeof payload.systemPrompt === 'string' ? payload.systemPrompt : '';
+
+      // Basic validation / limits
+      const safeMessages = messages
+        .filter(m => m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string')
+        .slice(-30)
+        .map(m => ({ role: m.role, content: String(m.content).slice(0, 20000) }));
+
+      if (safeMessages.length === 0) {
+        sendJson(res, 400, { error: 'No valid messages provided.' });
+        return;
+      }
+
+      const reply = await callGemini({ messages: safeMessages, model, temperature, systemPrompt });
+      sendJson(res, 200, { reply, model });
+    } catch (err) {
+      const status = err && Number.isInteger(err.status) ? err.status : 500;
+      const message = err && err.message ? err.message : 'Server error.';
+      sendJson(res, status >= 400 && status < 600 ? status : 500, { error: message });
+    }
+    return;
+  }
+
+  // API: health/config (no secrets)
+  if (req.method === 'GET' && urlPath === '/api/health') {
+    sendJson(res, 200, {
+      ok: true,
+      hasApiKey: Boolean(GEMINI_API_KEY),
+      defaultModel: DEFAULT_MODEL
+    });
+    return;
+  }
+
+  // Static files
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
+    sendJson(res, 405, { error: 'Method not allowed.' });
+    return;
+  }
+
+  const filePath = safeFilePath(urlPath);
+  if (!filePath) {
+    sendJson(res, 400, { error: 'Bad request.' });
+    return;
+  }
+
+  fs.readFile(filePath, (err, data) => {
+    if (err) {
+      if (err.code === 'ENOENT') {
+        // SPA-ish fallback to index.html for unknown routes
+        const indexPath = path.join(ROOT, 'index.html');
+        fs.readFile(indexPath, (e2, indexData) => {
+          if (e2) {
+            sendJson(res, 404, { error: 'Not found.' });
+            return;
+          }
+          res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+          res.end(indexData);
+        });
+        return;
+      }
+      sendJson(res, 500, { error: 'Failed to read file.' });
+      return;
+    }
+
+    res.writeHead(200, {
+      'Content-Type': contentTypeFor(filePath),
+      'Cache-Control': 'no-store'
+    });
+    if (req.method === 'HEAD') {
+      res.end();
+    } else {
+      res.end(data);
+    }
+  });
+});
+
+server.listen(PORT, () => {
+  console.log('');
+  console.log('ravxxAI is running!');
+  console.log(`Open this in your browser: http://localhost:${PORT}`);
+  console.log('');
+  if (!GEMINI_API_KEY) {
+    console.log('WARNING: GEMINI_API_KEY is missing.');
+    console.log('Create a .env file (copy .env.example) and add your key.');
+  } else {
+    console.log('Gemini API key: found (.env)');
+  }
+  console.log(`Default model: ${DEFAULT_MODEL}`);
+  console.log('');
+});
