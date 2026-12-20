@@ -102,7 +102,35 @@ function safeFilePath(urlPath) {
 // -----------------------------
 // Gemini API call
 // -----------------------------
-function callGemini({ messages, model, temperature, systemPrompt }) {
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function shouldRetryGeminiError(err) {
+  if (!err) return false;
+  if (err.status === 503) return true;
+  if (err.isTimeout) return true;
+  return false;
+}
+
+function friendlyGeminiError(err) {
+  if (err && err.status === 503) {
+    const e = new Error('Gemini is busy right now (high demand). Please wait a moment and try again.');
+    e.status = 503;
+    e.friendly = true;
+    return e;
+  }
+  if (err && err.isTimeout) {
+    const e = new Error('Gemini took too long to respond. Please try again in a moment.');
+    e.status = 504;
+    e.friendly = true;
+    e.isTimeout = true;
+    return e;
+  }
+  return err;
+}
+
+function callGeminiOnce({ messages, model, temperature, systemPrompt }) {
   return new Promise((resolve, reject) => {
     if (!GEMINI_API_KEY) {
       reject(new Error('Missing GEMINI_API_KEY. Add it to your .env file (see .env.example).'));
@@ -188,16 +216,41 @@ function callGemini({ messages, model, temperature, systemPrompt }) {
     });
 
     req.on('error', (err) => {
+      // If we destroyed it due to timeout, preserve the timeout flag.
+      if (err && err.isTimeout) {
+        reject(err);
+        return;
+      }
       reject(new Error('Could not reach Gemini API: ' + err.message));
     });
 
     req.setTimeout(60000, () => {
-      req.destroy(new Error('Gemini API request timed out.'));
+      const timeoutErr = new Error('Gemini API request timed out.');
+      timeoutErr.isTimeout = true;
+      req.destroy(timeoutErr);
     });
 
     req.write(body);
     req.end();
   });
+}
+
+async function callGemini({ messages, model, temperature, systemPrompt }) {
+  const args = { messages, model, temperature, systemPrompt };
+  try {
+    return await callGeminiOnce(args);
+  } catch (err) {
+    if (shouldRetryGeminiError(err)) {
+      // Retry once after a short delay for high demand / timeout.
+      await sleep(1500);
+      try {
+        return await callGeminiOnce(args);
+      } catch (err2) {
+        throw friendlyGeminiError(err2);
+      }
+    }
+    throw err;
+  }
 }
 
 function extractGeminiText(data) {
@@ -251,7 +304,11 @@ const server = http.createServer(async (req, res) => {
     } catch (err) {
       const status = err && Number.isInteger(err.status) ? err.status : 500;
       const message = err && err.message ? err.message : 'Server error.';
-      sendJson(res, status >= 400 && status < 600 ? status : 500, { error: message });
+      const payload = { error: message };
+      if (err && (err.friendly || err.status === 503 || err.isTimeout)) {
+        payload.friendly = true;
+      }
+      sendJson(res, status >= 400 && status < 600 ? status : 500, payload);
     }
     return;
   }

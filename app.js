@@ -15,6 +15,7 @@
   // Constants & Storage
   // --------------------------------------------------
   const STORAGE_KEY = 'nexus_chat_v1';
+  const THEME_KEY = 'ravxxai_theme';
   const DEFAULT_SETTINGS = {
     model: 'gemini-4-hydrogen',
     temperature: 0.7,
@@ -38,6 +39,8 @@
     sidebar: document.getElementById('sidebar'),
     sidebarOverlay: document.getElementById('sidebarOverlay'),
     sidebarCloseMobile: document.getElementById('sidebarCloseMobile'),
+    themeToggleBtn: document.getElementById('themeToggleBtn'),
+    themeToggleIcon: document.getElementById('themeToggleIcon'),
     mobileMenuBtn: document.getElementById('mobileMenuBtn'),
     newChatBtn: document.getElementById('newChatBtn'),
     chatList: document.getElementById('chatList'),
@@ -73,6 +76,48 @@
     // toast
     toast: document.getElementById('toast')
   };
+
+  // --------------------------------------------------
+  // Theme
+  // --------------------------------------------------
+  function getStoredTheme() {
+    try {
+      const t = localStorage.getItem(THEME_KEY);
+      return (t === 'dark' || t === 'light') ? t : null;
+    } catch (e) { return null; }
+  }
+
+  function applyTheme(theme) {
+    const t = theme === 'dark' ? 'dark' : 'light';
+    document.documentElement.setAttribute('data-theme', t);
+    try { localStorage.setItem(THEME_KEY, t); } catch (e) {}
+    updateThemeToggleUI(t);
+  }
+
+  function updateThemeToggleUI(theme) {
+    if (!el.themeToggleBtn || !el.themeToggleIcon) return;
+    const isDark = theme === 'dark';
+    el.themeToggleBtn.setAttribute('aria-label', isDark ? 'Switch to light mode' : 'Switch to dark mode');
+    el.themeToggleBtn.title = isDark ? 'Switch to light mode' : 'Switch to dark mode';
+    el.themeToggleIcon.innerHTML = isDark
+      ? '<circle cx="12" cy="12" r="5"></circle><line x1="12" y1="1" x2="12" y2="3"></line><line x1="12" y1="21" x2="12" y2="23"></line><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line><line x1="1" y1="12" x2="3" y2="12"></line><line x1="21" y1="12" x2="23" y2="12"></line><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line>'
+      : '<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>';
+  }
+
+  function initTheme() {
+    const stored = getStoredTheme();
+    if (stored) {
+      applyTheme(stored);
+      return;
+    }
+    const prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+    applyTheme(prefersDark ? 'dark' : 'light');
+  }
+
+  function toggleTheme() {
+    const current = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light';
+    applyTheme(current === 'dark' ? 'light' : 'dark');
+  }
 
   // --------------------------------------------------
   // Utilities
@@ -211,10 +256,12 @@
     html = html.replace(/(^|[^\*])\*(?!\*)(.+?)(?<!\*)\*(?!\*)/g, '$1<em>$2</em>');
     html = html.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
 
+    // Unordered lists
     html = html.replace(/(^|\n)((?:- .+(?:\n|$))+)/g, (match, lead, block) => {
       const items = block.trim().split('\n').map(line => '<li>' + line.replace(/^- /, '').trim() + '</li>').join('');
       return lead + '<ul>' + items + '</ul>';
     });
+    // Ordered lists
     html = html.replace(/(^|\n)((?:\d+\. .+(?:\n|$))+)/g, (match, lead, block) => {
       const items = block.trim().split('\n').map(line => '<li>' + line.replace(/^\d+\. /, '').trim() + '</li>').join('');
       return lead + '<ol>' + items + '</ol>';
@@ -225,7 +272,7 @@
       .map(block => block.trim())
       .filter(Boolean)
       .map(block => {
-        if (/^<(h\d|ul|ol|pre|blockquote)/.test(block)) return block;
+        if (/^<(h\d|ul|ol|pre|blockquote|div)/.test(block)) return block;
         if (/^%%CODEBLOCK_\d+%%$/.test(block)) return block;
         return '<p>' + block.replace(/\n/g, '<br>') + '</p>';
       })
@@ -234,8 +281,15 @@
     html = html.replace(/%%CODEBLOCK_(\d+)%%/g, (_, i) => {
       const block = codeBlocks[Number(i)];
       const code = escapeHtml(block.code.replace(/\n$/, ''));
+      const langLabel = block.lang ? escapeHtml(block.lang) : 'code';
       const langClass = block.lang ? ' class="language-' + escapeHtml(block.lang) + '"' : '';
-      return '<pre><code' + langClass + '>' + code + '</code></pre>';
+      return '<div class="code-block">' +
+        '<div class="code-block-bar">' +
+          '<span class="code-lang">' + langLabel + '</span>' +
+          '<button type="button" class="copy-code-btn" aria-label="Copy code">Copy</button>' +
+        '</div>' +
+        '<pre><code' + langClass + '>' + code + '</code></pre>' +
+      '</div>';
     });
 
     return html || '<p></p>';
@@ -808,7 +862,9 @@
                 <span>Could not get a response</span>
               </div>
               <div class="error-text">${escapeHtml(message)}</div>
-              <div class="error-hint">Check that the server is running and your <code>.env</code> key is set. Then try again.</div>
+              <div class="error-hint">${(err && (err.status === 503 || err.status === 504 || err.isTimeout))
+                ? 'This is usually temporary. Please wait a moment and try again.'
+                : 'Please try again. If the problem keeps happening, make sure the local server is running.'}</div>
             </div>
           </div>`;
         inner.appendChild(div);
@@ -937,6 +993,41 @@
   // Events
   // --------------------------------------------------
   function bindEvents() {
+    if (el.themeToggleBtn) {
+      el.themeToggleBtn.addEventListener('click', toggleTheme);
+    }
+
+    // Copy button for code blocks (event delegation)
+    el.messages.addEventListener('click', async (e) => {
+      const btn = e.target.closest('.copy-code-btn');
+      if (!btn) return;
+      const codeEl = btn.closest('.code-block') ? btn.closest('.code-block').querySelector('pre code') : null;
+      const text = codeEl ? codeEl.textContent : '';
+      if (!text) return;
+      try {
+        await navigator.clipboard.writeText(text);
+        btn.textContent = 'Copied!';
+        btn.classList.add('copied');
+        setTimeout(() => { btn.textContent = 'Copy'; btn.classList.remove('copied'); }, 1600);
+      } catch (err) {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.left = '-9999px';
+        document.body.appendChild(ta);
+        ta.select();
+        try {
+          document.execCommand('copy');
+          btn.textContent = 'Copied!';
+          btn.classList.add('copied');
+          setTimeout(() => { btn.textContent = 'Copy'; btn.classList.remove('copied'); }, 1600);
+        } catch (e2) {
+          showToast('Could not copy code');
+        }
+        document.body.removeChild(ta);
+      }
+    });
+
     el.newChatBtn.addEventListener('click', () => {
       if (isGenerating) { showToast('Wait for the current response to finish'); return; }
       createChat('');
@@ -1087,6 +1178,8 @@
   // Init
   // --------------------------------------------------
   function init() {
+    initTheme();
+
     if (!state.chats.length) {
       const welcomeChat = createChat('');
       welcomeChat.title = 'New chat';
