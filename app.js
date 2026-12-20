@@ -17,7 +17,7 @@
   const STORAGE_KEY = 'nexus_chat_v1';
   const THEME_KEY = 'ravxxai_theme';
   const DEFAULT_SETTINGS = {
-    model: 'gemini-4-hydrogen',
+    model: 'gemini-3.5-flash-lite',
     temperature: 0.7,
     systemPrompt: 'You are a helpful, clear, and friendly assistant. Format your answers for readability when appropriate.'
   };
