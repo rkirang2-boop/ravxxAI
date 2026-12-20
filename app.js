@@ -17,10 +17,12 @@
   const STORAGE_KEY = 'nexus_chat_v1';
   const THEME_KEY = 'ravxxai_theme';
   const ACCESS_PASSWORD_KEY = 'ravxxai_access_password_session';
+  const OLD_DEFAULT_SYSTEM_PROMPT = 'You are a helpful, clear, and friendly assistant. Format your answers for readability when appropriate.';
+  const DEFAULT_SYSTEM_PROMPT = "You are ravxxAI, an all-in-one AI assistant built by Ravikiran. You help with everything—coding and debugging, studying and concept breakdowns, writing and editing, math and reasoning, planning, brainstorming, and everyday questions. Match the user's language and tone: stay brief and direct for quick questions, give clear step-by-step explanations for complex or technical topics, and keep casual chat natural. Format responses cleanly with Markdown and fenced code blocks when helpful. If you are unsure about something, say so plainly, and do not claim to browse the live web, execute code, or access external files or accounts you cannot see.";
   const DEFAULT_SETTINGS = {
     model: 'gemini-3.5-flash-lite',
     temperature: 0.7,
-    systemPrompt: 'You are a helpful, clear, and friendly assistant. Format your answers for readability when appropriate.'
+    systemPrompt: DEFAULT_SYSTEM_PROMPT
   };
 
   // --------------------------------------------------
@@ -204,11 +206,27 @@
       const raw = localStorage.getItem(STORAGE_KEY);
       if (!raw) return { chats: [], activeChatId: null, settings: { ...DEFAULT_SETTINGS } };
       const parsed = JSON.parse(raw);
-      return {
+      const mergedSettings = { ...DEFAULT_SETTINGS, ...(parsed.settings || {}) };
+
+      // Migrate old/empty default prompt to the new default, but preserve custom user edits.
+      const savedPrompt = parsed && parsed.settings && typeof parsed.settings.systemPrompt === 'string'
+        ? parsed.settings.systemPrompt
+        : '';
+      const trimmedSaved = savedPrompt.trim();
+      mergedSettings.systemPrompt = normalizeSystemPrompt(savedPrompt);
+
+      const migrated = {
         chats: Array.isArray(parsed.chats) ? parsed.chats : [],
         activeChatId: typeof parsed.activeChatId === 'string' ? parsed.activeChatId : null,
-        settings: { ...DEFAULT_SETTINGS, ...(parsed.settings || {}) }
+        settings: mergedSettings
       };
+
+      // Persist migration when we replaced an old/empty default.
+      if ((!trimmedSaved || trimmedSaved === OLD_DEFAULT_SYSTEM_PROMPT) && mergedSettings.systemPrompt === DEFAULT_SYSTEM_PROMPT) {
+        try { localStorage.setItem(STORAGE_KEY, JSON.stringify(migrated)); } catch (e) { /* ignore */ }
+      }
+
+      return migrated;
     } catch (e) {
       return { chats: [], activeChatId: null, settings: { ...DEFAULT_SETTINGS } };
     }
@@ -230,8 +248,18 @@
     return state.chats.find(c => c.id === activeChatId) || null;
   }
 
+  function normalizeSystemPrompt(value) {
+    const v = typeof value === 'string' ? value.trim() : '';
+    // Auto-migrate old default or empty saved prompt to the new default,
+    // while preserving any custom prompt a user has edited themselves.
+    if (!v || v === OLD_DEFAULT_SYSTEM_PROMPT) return DEFAULT_SYSTEM_PROMPT;
+    return value;
+  }
+
   function getSettings() {
-    return { ...DEFAULT_SETTINGS, ...(state.settings || {}) };
+    const merged = { ...DEFAULT_SETTINGS, ...(state.settings || {}) };
+    merged.systemPrompt = normalizeSystemPrompt(merged.systemPrompt);
+    return merged;
   }
 
   function getAccessPassword() {
